@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useMemo } from "react";
 import * as d3 from "d3";
 import {
   AlertTriangle,
-  Settings,
+  Github,
   Activity,
   ArrowRight,
   Truck,
@@ -135,10 +135,18 @@ const LAYOUT_PADDING = 220;
 
 // --- Components ---
 
+async function fetchJson<T>(file: string): Promise<T> {
+  const response = await fetch(import.meta.env.BASE_URL + file, { cache: "no-cache" });
+  if (!response.ok) throw new Error(`Unable to load ${file}: ${response.status}`);
+  return response.json() as Promise<T>;
+}
+
 export default function App() {
   const svgRef = useRef<SVGSVGElement>(null);
   const zoomRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const [data, setData] = useState<SupplyChainData | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [strategyStatus, setStrategyStatus] = useState("");
   const [outputData, setOutputData] = useState<OutputData | null>(null);
   const [hoveredNode, setHoveredNode] = useState<Node | null>(null);
   const [hoveredRoad, setHoveredRoad] = useState<Road | null>(null);
@@ -150,46 +158,49 @@ export default function App() {
     null,
   );
 
-  // Load base input data from SupplyChain/input_data/input.json
+  // Relative URLs work on both the local server and GitHub project Pages.
   useEffect(() => {
-    fetch("/input_data/input.json")
-      .then((res) => res.json())
+    fetchJson<SupplyChainData>("input_data/input.json")
       .then((json) => setData(json))
       .catch((err) => {
         console.error("Error loading input data:", err);
         setData(null);
+        setLoadError(true);
       });
   }, []);
 
   // Load latest inventory loss report from Backend/testdata/output.json (if present)
   useEffect(() => {
-    fetch("/Backend/testdata/output.json")
-      .then((res) => res.json())
+    fetchJson<OutputData>("Backend/testdata/output.json")
       .then((json) => setOutputData(json))
       .catch(() => setOutputData(null));
   }, []);
 
-  // Load suggestion data when mode changes
+  // Ignore outdated responses when visitors switch strategies rapidly.
   useEffect(() => {
-    if (optimizationMode === "select") {
-      setSuggestionData(null);
-      return;
-    }
-
+    let current = true;
+    setSuggestionData(null);
+    setStrategyStatus("");
     const fileNameMap: Record<string, string> = {
       supply: "max_supply.json",
       cost: "min_cost.json",
       time: "min_time.json",
       optimal: "most_optimal.json",
     };
-
     const fileName = fileNameMap[optimizationMode];
-    if (fileName) {
-      fetch(`/Backend/suggestions/${fileName}`)
-        .then((res) => res.json())
-        .then((data) => setSuggestionData(data))
-        .catch((err) => console.error("Error loading suggestion:", err));
-    }
+    if (!fileName) return;
+    setStrategyStatus("Loading recovery plan…");
+    fetchJson<SuggestionData>("Backend/suggestions/" + fileName)
+      .then((result) => {
+        if (current) {
+          setSuggestionData(result);
+          setStrategyStatus("");
+        }
+      })
+      .catch(() => {
+        if (current) setStrategyStatus("No recovery plan available for this strategy.");
+      });
+    return () => { current = false; };
   }, [optimizationMode]);
 
   // Calculate hierarchical positions and impacts
@@ -398,7 +409,7 @@ export default function App() {
   if (!data) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-white text-slate-700">
-        Loading supply chain data...
+        {loadError ? "Unable to load the simulation. Refresh the page or check the deployment." : "Loading supply chain data…"}
       </div>
     );
   }
@@ -429,7 +440,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-white font-sans text-slate-900 overflow-hidden flex flex-col">
       {/* Header */}
-      <header className="bg-white/80 backdrop-blur-md border-b border-slate-200 px-6 py-4 flex items-center justify-between z-10 shadow-sm">
+      <header className="bg-white/80 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 py-4 flex flex-wrap gap-4 items-center justify-between z-10 shadow-sm">
         <div className="flex items-center gap-3">
           <div className="p-2 bg-indigo-600 rounded-lg shadow-lg">
             <Activity className="w-6 h-6 text-white" />
@@ -439,12 +450,12 @@ export default function App() {
               SUPPLYCHAIN <span className="text-indigo-600">CITY</span>
             </h1>
             <p className="text-[10px] text-slate-500 font-bold uppercase tracking-[0.2em]">
-              Interactive Resilience Monitor
+              Supply network resilience simulator
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-6">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-6">
           {/* Optimization Mode Dropdown */}
           {data.simulation.failureNode && (
             <div className="flex items-center gap-3 px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl group hover:border-indigo-300 transition-all">
@@ -457,6 +468,7 @@ export default function App() {
                 </span>
                 <div className="relative flex items-center">
                   <select
+                    aria-label="Optimization strategy"
                     value={optimizationMode}
                     onChange={(e) => setOptimizationMode(e.target.value)}
                     className="appearance-none bg-transparent text-xs font-black text-slate-900 pr-6 focus:outline-none cursor-pointer"
@@ -473,6 +485,7 @@ export default function App() {
             </div>
           )}
 
+          {strategyStatus && <span role="status" className="text-xs text-slate-600">{strategyStatus}</span>}
           {/* Strategy Metrics in Header */}
           <AnimatePresence>
             {suggestionData && (
@@ -510,6 +523,7 @@ export default function App() {
             )}
           </AnimatePresence>
 
+          <a href="https://github.com/omkhalane/Supply-chain-optimization" aria-label="View source on GitHub" title="View source on GitHub" className="p-2 rounded-lg border border-slate-200 hover:bg-slate-100"><Github className="w-5 h-5" /></a>
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-2 px-4 py-2 bg-red-50 border border-red-100 rounded-xl">
               <AlertTriangle className="w-4 h-4 text-red-500 animate-pulse" />
@@ -521,8 +535,9 @@ export default function App() {
         </div>
       </header>
 
+      <div className="px-4 py-2 text-xs text-slate-600 bg-slate-50 border-b border-slate-200">Simulation snapshot · Select a strategy to compare recovery routes. Results are generated by the C++ engine, not live logistics data.</div>
       <main
-        className="flex-1 relative bg-white cursor-grab active:cursor-grabbing overflow-hidden"
+        className="flex-1 min-h-[65vh] relative bg-white cursor-grab active:cursor-grabbing overflow-hidden"
         onClick={() => {
           setHoveredNode(null);
           setHoveredRoad(null);
@@ -865,7 +880,7 @@ export default function App() {
                       ? "This facility has experienced a complete shutdown. All outbound logistics are halted."
                       : impactedNodes.has(hoveredNode.id)
                         ? "Supply chain disruption detected. This node is receiving limited or no input from primary sources."
-                        : "Node is operating at full capacity. Real-time monitoring shows no anomalies."}
+                        : "Node is operating at full capacity. No disruption is shown in this simulation."}
                   </p>
 
                   {hoveredNode.inventory &&

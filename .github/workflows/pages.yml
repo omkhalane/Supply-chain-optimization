@@ -1,0 +1,79 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+      - name: Generate simulation results
+        run: |
+          mkdir -p Backend/suggestions Backend/testdata
+          cd Backend/src
+          g++ -std=c++11 main.cpp -o engine
+          printf '5\n' | ./engine
+      - name: Validate simulation data
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          data = json.loads(Path('input_data/input.json').read_text())
+          assert data['nodes'] and data['roads']
+          report = json.loads(Path('Backend/testdata/output.json').read_text())
+          assert report['inventory_losses']
+          for strategy in ('most_optimal', 'max_supply', 'min_cost', 'min_time'):
+              result = json.loads(Path(f'Backend/suggestions/{strategy}.json').read_text())
+              assert result['path'], strategy
+              assert all(key in result for key in ('cost', 'time', 'capacity', 'implemented_links', 'unrecoverable_nodes'))
+          PY
+      - name: Install and build dashboard
+        working-directory: Frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+      - name: Verify published files
+        run: |
+          test -s Frontend/dist/index.html
+          test -s Frontend/dist/favicon.svg
+          test -s Frontend/dist/input_data/input.json
+          test -s Frontend/dist/Backend/testdata/output.json
+          for strategy in most_optimal max_supply min_cost min_time; do
+            test -s "Frontend/dist/Backend/suggestions/$strategy.json"
+          done
+          test ! -e Frontend/dist/.git
+          test ! -e Frontend/dist/Backend/src
+          test ! -e Frontend/dist/node_modules
+          touch Frontend/dist/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: Frontend/dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
