@@ -15,6 +15,8 @@ FRONTEND_DIR="$ROOT_DIR/Frontend"
 SUGGESTIONS_DIR="$ROOT_DIR/Backend/suggestions"
 TESTDATA_DIR="$ROOT_DIR/Backend/testdata"
 
+mkdir -p "$SUGGESTIONS_DIR" "$TESTDATA_DIR"
+
 echo ">> Cleaning old generated files..."
 if [ -d "$SUGGESTIONS_DIR" ]; then
     find "$SUGGESTIONS_DIR" -type f -delete
